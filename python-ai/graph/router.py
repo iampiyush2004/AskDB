@@ -1,0 +1,133 @@
+"""
+AskDB - Router Node
+Routes user questions to either the SQL or MongoDB workflow.
+Supports both LLM-based and rule-based routing.
+"""
+
+import os
+import re
+import logging
+import json
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.messages import SystemMessage, HumanMessage
+from graph.state import AgentState
+
+logger = logging.getLogger(__name__)
+
+# ─── Rule-Based Router ───────────────────────────────────────────────────────
+
+# Keywords that suggest MongoDB
+MONGO_KEYWORDS = [
+    "document", "documents", "collection", "collections",
+    "nosql", "mongo", "mongodb", "embedded", "nested",
+    "unstructured", "json", "bson", "object",
+]
+
+# Keywords that suggest SQL
+SQL_KEYWORDS = [
+    "table", "tables", "column", "columns", "row", "rows",
+    "sql", "postgres", "postgresql", "relational",
+    "join", "foreign key", "primary key", "index",
+    "select", "where", "group by", "order by", "having",
+]
+
+
+def rule_based_route(question: str) -> str | None:
+    """
+    Simple keyword-based routing as a fallback.
+    Returns "sql", "mongo", or None (undecided).
+    """
+    question_lower = question.lower()
+    sql_score = sum(1 for kw in SQL_KEYWORDS if kw in question_lower)
+    mongo_score = sum(1 for kw in MONGO_KEYWORDS if kw in question_lower)
+
+    if sql_score > mongo_score:
+        return "sql"
+    elif mongo_score > sql_score:
+        return "mongo"
+    return None
+
+
+# ─── LLM-Based Router ────────────────────────────────────────────────────────
+
+ROUTER_SYSTEM_PROMPT = """You are a database routing expert. Your job is to determine whether a user's natural language question should be answered using a SQL database (PostgreSQL) or a MongoDB database.
+
+Context:
+- The SQL database contains structured, relational data in tables with defined schemas.
+- The MongoDB database contains semi-structured, document-based data in collections.
+
+Rules:
+1. If the question is about structured/tabular data, relationships between entities, aggregations on relational data → route to "sql".
+2. If the question is about documents, nested objects, flexible schemas, unstructured data → route to "mongo".
+3. If ambiguous, default to "sql" as it is the more common database.
+4. The user may explicitly mention which database to query. Respect their choice.
+
+Respond with ONLY a JSON object in this exact format:
+{"route": "sql", "reasoning": "brief explanation"}
+or
+{"route": "mongo", "reasoning": "brief explanation"}
+
+Do not include any other text."""
+
+
+def router_node(state: AgentState) -> dict:
+    """
+    LangGraph node: Routes the question to SQL or Mongo.
+    Uses manual override if provided, then LLM, then rule-based fallback.
+    """
+    question = state["question"]
+    db_override = state.get("db_override")
+
+    # 1. Manual override
+    if db_override and db_override in ("sql", "mongo"):
+        logger.info(f"Router: Using manual override → {db_override}")
+        return {
+            "route": db_override,
+            "route_reasoning": f"User manually selected {db_override} database.",
+        }
+
+    # 2. LLM-based routing (primary)
+    try:
+        model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
+        llm = ChatGoogleGenerativeAI(model=model, temperature=0, max_output_tokens=150)
+
+        messages = [
+            SystemMessage(content=ROUTER_SYSTEM_PROMPT),
+            HumanMessage(content=f"Question: {question}"),
+        ]
+
+        response = llm.invoke(messages)
+        content = response.content.strip()
+
+        # Parse response JSON
+        # Try to extract JSON from the response
+        json_match = re.search(r'\{[^}]+\}', content)
+        if json_match:
+            parsed = json.loads(json_match.group())
+            route = parsed.get("route", "sql")
+            reasoning = parsed.get("reasoning", "")
+
+            if route not in ("sql", "mongo"):
+                route = "sql"
+
+            logger.info(f"Router (LLM): {route} — {reasoning}")
+            return {"route": route, "route_reasoning": reasoning}
+
+    except Exception as e:
+        logger.warning(f"LLM router failed: {e}. Falling back to rule-based.")
+
+    # 3. Rule-based fallback
+    rule_route = rule_based_route(question)
+    if rule_route:
+        logger.info(f"Router (rule-based): {rule_route}")
+        return {
+            "route": rule_route,
+            "route_reasoning": f"Routed by keyword analysis to {rule_route}.",
+        }
+
+    # 4. Default to SQL
+    logger.info("Router: Defaulting to SQL.")
+    return {
+        "route": "sql",
+        "route_reasoning": "No strong signal detected. Defaulting to SQL.",
+    }

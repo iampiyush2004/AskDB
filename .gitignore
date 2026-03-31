@@ -1,0 +1,49 @@
+# --- Python ---
+python-ai/__pycache__/
+python-ai/*.py[cod]
+python-ai/*$py.class
+python-ai/.env
+python-ai/venv/
+python-ai/env/
+python-ai/.venv/
+python-ai/.pytest_cache/
+python-ai/.mypy_cache/
+python-ai/.ruff_cache/
+python-ai/.ipynb_checkpoints/
+
+# --- Java / Maven ---
+springboot-api/target/
+springboot-api/!.mvn/wrapper/maven-wrapper.jar
+springboot-api/bin/
+springboot-api/.settings/
+springboot-api/.classpath
+springboot-api/.project
+springboot-api/.factorypath
+springboot-api/*.log
+springboot-api/*.json
+springboot-api/hs_err_pid*
+
+# --- Frontend / Static ---
+frontend/node_modules/
+frontend/.DS_Store
+
+# --- IDEs / Editors ---
+.vscode/
+.idea/
+*.swp
+*.swo
+.project
+.classpath
+.factorypath
+.settings/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Logs & Temp ---
+*.log
+logs/
+tmp/
+temp/
