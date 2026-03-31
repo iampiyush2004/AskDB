@@ -73,12 +73,42 @@ Do not include any other text."""
 def router_node(state: AgentState) -> dict:
     """
     LangGraph node: Routes the question to SQL or Mongo.
-    Uses manual override if provided, then LLM, then rule-based fallback.
+    1. Checks environment config to see if only one DB is available.
+    2. Uses manual override if provided.
+    3. Uses LLM routing if both DBs are available.
+    4. Uses rule-based fallback.
     """
     question = state["question"]
     db_override = state.get("db_override")
 
-    # 1. Manual override
+    # 1. Environment Config Check (Shortcut)
+    sql_url = os.getenv("SQL_DATABASE_URL")
+    mongo_url = os.getenv("MONGO_URI")
+
+    has_sql = bool(sql_url and "postgresql" in sql_url)
+    has_mongo = bool(mongo_url and ("mongodb" in mongo_url or "localhost" in mongo_url))
+
+    if has_sql and not has_mongo:
+        logger.info("Router: Only SQL configured. Auto-routing to SQL.")
+        return {
+            "route": "sql",
+            "route_reasoning": "Shortcut: Only SQL database is configured in the environment.",
+        }
+    
+    if has_mongo and not has_sql:
+        logger.info("Router: Only MongoDB configured. Auto-routing to Mongo.")
+        return {
+            "route": "mongo",
+            "route_reasoning": "Shortcut: Only MongoDB is configured in the environment.",
+        }
+    
+    if not has_sql and not has_mongo:
+        logger.error("Router: No database URLs found in environment.")
+        return {
+            "error": "No databases configured. Please set SQL_DATABASE_URL or MONGO_URI in your .env file."
+        }
+
+    # 2. Manual override
     if db_override and db_override in ("sql", "mongo"):
         logger.info(f"Router: Using manual override → {db_override}")
         return {
@@ -86,7 +116,7 @@ def router_node(state: AgentState) -> dict:
             "route_reasoning": f"User manually selected {db_override} database.",
         }
 
-    # 2. LLM-based routing (primary)
+    # 3. LLM-based routing (primary - if both DBs available)
     try:
         model = os.getenv("LLM_MODEL", "gemini-2.5-flash")
         llm = ChatGoogleGenerativeAI(model=model, temperature=0, max_output_tokens=150)
@@ -100,7 +130,6 @@ def router_node(state: AgentState) -> dict:
         content = response.content.strip()
 
         # Parse response JSON
-        # Try to extract JSON from the response
         json_match = re.search(r'\{[^}]+\}', content)
         if json_match:
             parsed = json.loads(json_match.group())
@@ -116,7 +145,7 @@ def router_node(state: AgentState) -> dict:
     except Exception as e:
         logger.warning(f"LLM router failed: {e}. Falling back to rule-based.")
 
-    # 3. Rule-based fallback
+    # 4. Rule-based fallback
     rule_route = rule_based_route(question)
     if rule_route:
         logger.info(f"Router (rule-based): {rule_route}")
@@ -125,7 +154,7 @@ def router_node(state: AgentState) -> dict:
             "route_reasoning": f"Routed by keyword analysis to {rule_route}.",
         }
 
-    # 4. Default to SQL
+    # 5. Default to SQL
     logger.info("Router: Defaulting to SQL.")
     return {
         "route": "sql",
