@@ -69,9 +69,10 @@ Rules:
 1. Generate ONLY aggregation pipelines as a JSON array.
 2. Use ONLY these operators: $match, $group, $sort, $limit, $project, $count, $unwind, $skip, $lookup, $addFields, $replaceRoot, $facet, $bucket, $bucketAuto, $sortByCount.
 3. NEVER use $merge, $out, $delete, $set, $unset, or any write operators.
-4. Always include a $limit stage (max 50 documents).
+4. Always include a $limit stage. Important: The limit MUST be a positive integer between 1 and 50. Never use 0.
 5. Use field names exactly as shown in the schema.
-6. Return ONLY the JSON array of the pipeline, no explanations or markdown.
+6. Safety: If you use `$size` on a field, always wrap it in `$ifNull` to avoid errors if the field is missing. Example: {{"$size": {{"$ifNull": ["$videos", []]}}}}
+7. Return ONLY the JSON array of the pipeline, no explanations or markdown.
 
 Important: Also specify which collection to query. Format your response as:
 {{"collection": "collection_name", "pipeline": [...]}}
@@ -89,17 +90,26 @@ Important: Also specify which collection to query. Format your response as:
         response = llm.invoke(messages)
         content = response.content.strip()
 
-        # Clean up markdown code blocks if present
-        if content.startswith("```json"):
-            content = content[7:]
-        if content.startswith("```"):
-            content = content[3:]
-        if content.endswith("```"):
-            content = content[:-3]
-        content = content.strip()
+        # Robustly extract JSON from the LLM's response
+        # We look for the first '{' and the last '}' to isolate the JSON object
+        start_idx = content.find('{')
+        end_idx = content.rfind('}')
 
-        # Parse the response
-        parsed = json.loads(content)
+        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+            try:
+                json_str = content[start_idx : end_idx + 1]
+                parsed = json.loads(json_str)
+            except json.JSONDecodeError:
+                # Try isolating a list instead
+                list_start = content.find('[')
+                list_end = content.rfind(']')
+                if list_start != -1 and list_end != -1 and list_end > list_start:
+                    parsed = json.loads(content[list_start : list_end + 1])
+                else:
+                    raise
+        else:
+            # Fallback to absolute raw content
+            parsed = json.loads(content)
 
         if isinstance(parsed, dict):
             collection = parsed.get("collection", "")
@@ -112,9 +122,18 @@ Important: Also specify which collection to query. Format your response as:
         else:
             return {"error": "LLM returned invalid query format."}
 
+        # Fix: Ensure $limit is positive and <= 50
+        for stage in pipeline:
+            if "$limit" in stage:
+                limit_val = stage["$limit"]
+                if not isinstance(limit_val, int) or limit_val < 1:
+                    stage["$limit"] = 1
+                elif limit_val > 50:
+                    stage["$limit"] = 50
+
         query_str = json.dumps({"collection": collection, "pipeline": pipeline}, default=str)
         logger.info(f"Generated MongoDB query: {query_str}")
-        return {"mongo_query": query_str}
+        return {"mongo_query": query_str, "generated_query": query_str}
 
     except Exception as e:
         logger.error(f"Failed to generate MongoDB query: {e}")
@@ -195,9 +214,12 @@ def mongo_format_answer(state: AgentState) -> dict:
 2. A brief explanation of the query and results.
 
 Format your response as JSON:
-{"answer": "your answer here", "explanation": "brief explanation of the query and how it answers the question"}
+{"answer": "your answer here", "explanation": "brief explanation"}
 
-Be concise but complete. If there are no results, explain what that means.
+CRITICAL SAFETY RULES:
+1. Be extremely honest. If the results are empty [], your answer MUST explicitly state: "No records found" or "I couldn't find any information about that in the database."
+2. NEVER guess or hallucinate numbers or names that are not in the results.
+3. If the results are empty, DO NOT state 0, 20, or any other number unless it is explicitly returned as a count in the results.
 """
 
     try:

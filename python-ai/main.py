@@ -143,7 +143,7 @@ async def query(request: QueryRequest):
         return QueryResponse(
             answer=result.get("answer", "No answer generated."),
             source=result.get("source", "unknown"),
-            query=result.get("generated_query", ""),
+            query=result.get("generated_query") or "",
             explanation=result.get("explanation", ""),
             error=result.get("error"),
             latency_ms=latency_ms,

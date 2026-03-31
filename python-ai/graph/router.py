@@ -82,11 +82,21 @@ def router_node(state: AgentState) -> dict:
     db_override = state.get("db_override")
 
     # 1. Environment Config Check (Shortcut)
-    sql_url = os.getenv("SQL_DATABASE_URL")
-    mongo_url = os.getenv("MONGO_URI")
+    sql_url = os.getenv("SQL_DATABASE_URL", "")
+    mongo_url = os.getenv("MONGO_URI", "")
 
-    has_sql = bool(sql_url and "postgresql" in sql_url)
-    has_mongo = bool(mongo_url and ("mongodb" in mongo_url or "localhost" in mongo_url))
+    # Improved validation to exclude boilerplate/dummy values
+    def is_valid_url(url, protocol):
+        if not url or protocol not in url:
+            return False
+        # Blacklist common dummy/boilerplate values
+        dummy_patterns = ["your_database", "your_collection", "user:password", "example.com"]
+        if any(p in url for p in dummy_patterns):
+            return False
+        return True
+
+    has_sql = is_valid_url(sql_url, "postgresql")
+    has_mongo = is_valid_url(mongo_url, "mongodb")
 
     if has_sql and not has_mongo:
         logger.info("Router: Only SQL configured. Auto-routing to SQL.")

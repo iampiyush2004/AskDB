@@ -1,0 +1,77 @@
+#!/bin/sh
+# ----------------------------------------------------------------------------
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#    http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+# ----------------------------------------------------------------------------
+
+# ----------------------------------------------------------------------------
+# Maven Wrapper startup script for Unix, version 3.2.0
+#
+# Optional ENV vars
+#   JAVA_HOME - location of a JDK home dir
+#   MAVEN_OPTS - parameters passed to the Java VM when running Maven
+#     e.g. to debug Maven itself, use
+#     set MAVEN_OPTS=-Xdebug -Xrunjdwp:transport=dt_socket,server=y,suspend=y,address=8000
+# ----------------------------------------------------------------------------
+
+set -e
+
+# Find the project root
+PRG="$0"
+while [ -h "$PRG" ]; do
+  ls=`ls -ld "$PRG"`
+  link=`expr "$ls" : '.*-> \(.*\)$'`
+  if expr "$link" : '/.*' > /dev/null; then
+    PRG="$link"
+  else
+    PRG=`dirname "$PRG"`/"$link"
+  fi
+done
+PRGDIR=`dirname "$PRG"`
+BASEDIR=`cd "$PRGDIR" >/dev/null; pwd`
+
+# Check for properties file
+WRAPPERSCRIPTS_PROPERTIES="$BASEDIR/.mvn/wrapper/maven-wrapper.properties"
+if [ ! -f "$WRAPPERSCRIPTS_PROPERTIES" ]; then
+  echo "Error: Could not find $WRAPPERSCRIPTS_PROPERTIES"
+  exit 1
+fi
+
+# Extract distributionUrl
+DISTRIBUTION_URL=`grep "^distributionUrl=" "$WRAPPERSCRIPTS_PROPERTIES" | cut -d'=' -f2`
+if [ -z "$DISTRIBUTION_URL" ]; then
+  echo "Error: distributionUrl not found in $WRAPPERSCRIPTS_PROPERTIES"
+  exit 1
+fi
+
+# Extract version
+MAVEN_VERSION=`echo "$DISTRIBUTION_URL" | sed 's/.*apache-maven-\(.*\)-bin.zip/\1/'`
+
+MAVEN_HOME="$HOME/.m2/wrapper/dists/apache-maven-$MAVEN_VERSION-bin"
+MAVEN_COMMAND="$MAVEN_HOME/bin/mvn"
+
+# Simple download/install if missing
+if [ ! -f "$MAVEN_COMMAND" ]; then
+  echo "Downloading Maven $MAVEN_VERSION..."
+  mkdir -p "$MAVEN_HOME"
+  curl -L "$DISTRIBUTION_URL" -o "$MAVEN_HOME/maven.zip"
+  unzip "$MAVEN_HOME/maven.zip" -d "$MAVEN_HOME"
+  mv "$MAVEN_HOME/apache-maven-$MAVEN_VERSION"/* "$MAVEN_HOME/.." || true
+  rm "$MAVEN_HOME/maven.zip"
+fi
+
+exec "$MAVEN_COMMAND" "$@"
